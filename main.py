@@ -1,20 +1,18 @@
-from fastapi import FastAPI, HTTPException, Depends, status
-from fastapi.responses import FileResponse, HTMLResponse
-from pydantic import BaseModel
-from typing import List, Dict, Optional
-import openpyxl
 import os
+import uvicorn
+from fastapi import FastAPI, HTTPException, Depends, Request
+from fastapi.responses import HTMLResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from typing import Dict, Any, Optional
 
-from database import init_db, save_daily_recon, create_user, get_user, verify_password, DB_NAME
-from reconciliation_engine import DailyReconciliation, TillOperatorEntry, RTGSTransfer, Currency
+import database
+import reconciliation_engine
 
-app = FastAPI(title="Commercial Reconciliation API", version="1.0.0")
+# Initialize FastAPI App
+app = FastAPI(title="Commercial Multi-Currency Reconciliation System")
 
-@app.on_event("startup")
-def startup_event():
-    init_db()
-
-# --- AUTH DATA MODELS ---
+# Pydantic Schemas for API Requests
 class UserRegister(BaseModel):
     username: str
     password: str
@@ -24,109 +22,73 @@ class UserLogin(BaseModel):
     username: str
     password: str
 
-# --- AUTH API ENDPOINTS ---
-@app.post("/api/auth/signup")
-def register_user(data: UserRegister):
-    success = create_user(data.username, data.password, data.role)
-    if not success:
-        raise HTTPException(status_code=400, detail="Username already exists")
-    return {"message": "User created successfully! You can now sign in."}
-
-@app.post("/api/auth/login")
-def login_user(data: UserLogin):
-    user = get_user(data.username)
-    if not user or not verify_password(data.password, user["hashed_password"]):
-        raise HTTPException(status_code=401, detail="Invalid username or password")
-    return {"message": "Login successful", "username": user["username"], "role": user["role"]}
-
-# --- UI HOME ROUTE ---
-@app.get("/", response_class=HTMLResponse)
-def get_web_app():
-    return FileResponse("index.html")
-
-# --- RECONCILIATION DATA MODELS ---
-class TillOperatorInput(BaseModel):
-    operator_name: str
-    till_reading: float
-    cash_counted: float
-    currency: Optional[str] = "USD"
-
-class RTGSTransferInput(BaseModel):
-    client_name: str
-    bank_name: str
-    amount: float
-    currency: Optional[str] = "USD"
-    statement_date: Optional[str] = None
-
-class ReconciliationInput(BaseModel):
+class ReconSubmission(BaseModel):
     date_str: str
-    branch: str
-    gross_sales_usd: float
-    credit_sales_usd: float
-    account_payments_usd: float
-    usd_cash_received: float
-    bank_swipes_usd: Dict[str, float] = {}
-    bank_swipes_zig: Dict[str, float] = {}
-    transfers: List[RTGSTransferInput] = []
-    till_entries: List[TillOperatorInput] = []
+    branch: Optional[str] = "MAIN"
+    gross_sales_usd: float = 0.0
+    credit_sales_usd: float = 0.0
+    account_payments_usd: float = 0.0
+    usd_cash_received: float = 0.0
+    bank_swipes_usd: Optional[Dict[str, float]] = {}
+    bank_swipes_zig: Optional[Dict[str, float]] = {}
 
-# --- RECONCILIATION API ENDPOINTS ---
+# Startup Event: Ensure Cloud Tables Exist
+@app.on_event("startup")
+def startup_event():
+    try:
+        database.init_db()
+        print("✅ Startup: Connected to Supabase Cloud Database successfully.")
+    except Exception as e:
+        print(f"⚠️ Startup Warning: Could not connect to database on launch: {e}")
+
+# Serve Web Frontend (Index.html)
+@app.get("/", response_class=HTMLResponse)
+async def read_index():
+    if os.path.exists("index.html"):
+        return FileResponse("index.html")
+    return HTMLResponse("<h1>Apex Recon API is Running!</h1><p>index.html not found in root directory.</p>")
+
+# Authentication Endpoints
+@app.post("/api/register")
+async def register(user: UserRegister):
+    success = database.create_user(user.username, user.password, user.role)
+    if not success:
+        raise HTTPException(status_code=400, detail="Username already exists.")
+    return {"status": "success", "message": f"User '{user.username}' created successfully."}
+
+@app.post("/api/login")
+async def login(user: UserLogin):
+    db_user = database.get_user(user.username)
+    if not db_user or not database.verify_password(user.password, db_user["hashed_password"]):
+        raise HTTPException(status_code=401, detail="Invalid username or password.")
+    return {
+        "status": "success", 
+        "username": db_user["username"], 
+        "role": db_user["role"]
+    }
+
+# Reconciliation Processing Endpoint
 @app.post("/api/reconcile")
-def calculate_and_save_reconciliation(data: ReconciliationInput):
-    till_objects = [
-        TillOperatorEntry(
-            operator_name=t.operator_name,
-            till_reading=t.till_reading,
-            cash_counted=t.cash_counted,
-            currency=Currency(t.currency)
-        ) for t in data.till_entries
-    ]
-    
-    transfer_objects = [
-        RTGSTransfer(
-            client_name=tr.client_name,
-            bank_name=tr.bank_name,
-            amount=tr.amount,
-            currency=Currency(tr.currency),
-            statement_date=tr.statement_date
-        ) for tr in data.transfers
-    ]
+async def process_reconciliation(data: ReconSubmission):
+    try:
+        recon_dict = data.dict()
+        
+        # Calculate totals using engine logic
+        summary = reconciliation_engine.calculate_reconciliation(recon_dict)
+        
+        # Save record to Supabase DB
+        database.save_daily_recon(recon_dict)
+        
+        return {
+            "status": "success",
+            "message": "Reconciliation processed and saved to cloud database.",
+            "summary": summary
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error processing reconciliation: {str(e)}")
 
-    recon = DailyReconciliation(
-        date_str=data.date_str,
-        branch=data.branch,
-        gross_sales_usd=data.gross_sales_usd,
-        credit_sales_usd=data.credit_sales_usd,
-        account_payments_usd=data.account_payments_usd,
-        bank_swipes_usd=data.bank_swipes_usd,
-        bank_swipes_zig=data.bank_swipes_zig,
-        transfers=transfer_objects,
-        till_entries=till_objects,
-        usd_cash_received=data.usd_cash_received
-    )
-
-    summary = recon.generate_summary()
-
-    db_payload = data.dict()
-    db_payload["date"] = data.date_str
-    save_daily_recon(db_payload)
-
-    return {"message": "Saved successfully!", "summary": summary}
-
-@app.get("/api/export-excel/{date_str}")
-def export_to_excel(date_str: str):
-    template_path = "FAZAK_RECONCILIATION_MASTER_TEMPLATE.xlsx"
-    if not os.path.exists(template_path):
-        raise HTTPException(status_code=404, detail="Master template file not found.")
-
-    output_filename = f"RECONCILIATION_{date_str.replace('.', '_')}.xlsx"
-    wb = openpyxl.load_workbook(template_path)
-    ws_cover = wb['COVERPAGE']
-    ws_cover['E2'] = date_str
-    wb.save(output_filename)
-
-    return FileResponse(
-        path=output_filename, 
-        filename=output_filename, 
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    )
+# Dynamic Server Entry point for Render Cloud Deployment
+if __name__ == "__main__":
+    # Render assigns dynamic port numbers via environment variables
+    port = int(os.environ.get("PORT", 8000))
+    uvicorn.run("main:app", host="0.0.0.0", port=port, reload=False)
