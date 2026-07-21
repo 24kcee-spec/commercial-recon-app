@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Enterprise Multi-Currency Settlement Portal</title>
+    <style>
+        :root {
+            --bg-dark: #090d16;
+            --panel-bg: #111827;
+            --input-bg: #1f2937;
+            --accent-blue: #0284c7;
+            --accent-hover: #0369a1;
+            --text-main: #f9fafb;
+            --text-muted: #9ca3af;
+            --border-color: #374151;
+            --success: #10b981;
+            --danger: #ef4444;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+        body { background-color: var(--bg-dark); color: var(--text-main); min-height: 100vh; display: flex; flex-direction: column; }
+        
+        .login-overlay { position: fixed; inset: 0; background: rgba(9, 13, 22, 0.96); display: flex; align-items: center; justify-content: center; z-index: 1000; }
+        .login-card { background: var(--panel-bg); border: 1px solid var(--border-color); width: 100%; max-width: 400px; padding: 30px; border-radius: 12px; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5); }
+        .tab-buttons { display: flex; border-bottom: 1px solid var(--border-color); margin-bottom: 20px; }
+        .tab-btn { flex: 1; padding: 10px; background: transparent; border: none; color: var(--text-muted); font-weight: 600; cursor: pointer; text-align: center; }
+        .tab-btn.active { color: var(--accent-blue); border-bottom: 2px solid var(--accent-blue); }
+
+        .form-group { margin-bottom: 16px; }
+        .form-group label { display: block; font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--text-muted); margin-bottom: 6px; }
+        .form-group input, .form-group select { width: 100%; background: var(--input-bg); border: 1px solid var(--border-color); color: white; padding: 10px; border-radius: 6px; font-size: 14px; }
+        .btn { width: 100%; background: var(--accent-blue); color: white; padding: 12px; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; transition: 0.2s; }
+        .btn:hover { background: var(--accent-hover); }
+
+        .dashboard { display: none; padding: 24px; max-width: 1100px; margin: 0 auto; width: 100%; }
+        header { display: flex; justify-content: space-between; align-items: center; padding-bottom: 20px; border-bottom: 1px solid var(--border-color); margin-bottom: 24px; }
+        .badge { background: #1e3a8a; color: #93c5fd; font-size: 11px; padding: 3px 8px; border-radius: 4px; font-weight: 600; text-transform: uppercase; }
+        
+        .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; margin-bottom: 24px; }
+        .card { background: var(--panel-bg); border: 1px solid var(--border-color); padding: 20px; border-radius: 10px; }
+        .card label { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--text-muted); display: block; margin-bottom: 8px; }
+        .card input { width: 100%; background: var(--input-bg); border: 1px solid var(--border-color); color: white; padding: 10px; border-radius: 6px; font-size: 18px; font-weight: 700; }
+        
+        .user-info { font-size: 13px; color: var(--text-muted); display: flex; align-items: center; gap: 12px; }
+        .logout-btn { background: transparent; border: 1px solid var(--border-color); color: var(--text-muted); padding: 6px 12px; border-radius: 6px; font-size: 12px; cursor: pointer; }
+    </style>
+</head>
+<body>
+
+<div id="loginModal" class="login-overlay">
+    <div class="login-card">
+        <div class="tab-buttons">
+            <button class="tab-btn active" id="btnTabLogin" onclick="switchTab('login')">Sign In</button>
+            <button class="tab-btn" id="btnTabSignup" onclick="switchTab('signup')">Sign Up</button>
+        </div>
+
+        <!-- SIGN IN FORM -->
+        <div id="formLogin">
+            <div class="form-group">
+                <label>Username</label>
+                <input type="text" id="loginUser" placeholder="Enter username">
+            </div>
+            <div class="form-group">
+                <label>Password</label>
+                <input type="password" id="loginPass" placeholder="Enter password">
+            </div>
+            <button class="btn" onclick="submitLogin()">Sign In to Dashboard</button>
+        </div>
+
+        <!-- SIGN UP FORM -->
+        <div id="formSignup" style="display: none;">
+            <div class="form-group">
+                <label>New Username</label>
+                <input type="text" id="regUser" placeholder="Choose a username">
+            </div>
+            <div class="form-group">
+                <label>New Password</label>
+                <input type="password" id="regPass" placeholder="Choose a strong password">
+            </div>
+            <div class="form-group">
+                <label>System Role</label>
+                <select id="regRole">
+                    <option value="cashier">Till Cashier</option>
+                    <option value="admin">System Auditor / Admin</option>
+                </select>
+            </div>
+            <button class="btn" onclick="submitSignup()">Create Account</button>
+        </div>
+    </div>
+</div>
+
+<!-- DASHBOARD -->
+<div id="dashboard" class="dashboard">
+    <header>
+        <div>
+            <h1 style="font-size: 20px; font-weight: 700;">APEX <span style="color: var(--accent-blue);">RECON</span></h1>
+            <p style="font-size: 12px; color: var(--text-muted);">Commercial Multi-Currency Ledger Engine</p>
+        </div>
+        <div class="user-info">
+            <span>Logged in as: <strong id="sessionUser" style="color: white;">-</strong></span>
+            <span id="roleBadge" class="badge">ADMIN</span>
+            <button class="logout-btn" onclick="logout()">Logout</button>
+        </div>
+    </header>
+
+    <div class="grid-3">
+        <div class="card">
+            <label>Gross POS Sales ($)</label>
+            <input type="number" id="grossSales" value="15000" oninput="recalc()">
+        </div>
+        <div class="card">
+            <label>Credit Account Sales ($)</label>
+            <input type="number" id="creditSales" value="2943.39" oninput="recalc()">
+        </div>
+        <div class="card">
+            <label>Net Expected Revenue</label>
+            <div id="netRevenue" style="font-size: 22px; font-weight: 700; color: var(--accent-blue); margin-top: 8px;">$12,056.61</div>
+        </div>
+    </div>
+</div>
+
+<script>
+    function switchTab(tab) {
+        if(tab === 'login') {
+            document.getElementById('formLogin').style.display = 'block';
+            document.getElementById('formSignup').style.display = 'none';
+            document.getElementById('btnTabLogin').classList.add('active');
+            document.getElementById('btnTabSignup').classList.remove('active');
+        } else {
+            document.getElementById('formLogin').style.display = 'none';
+            document.getElementById('formSignup').style.display = 'block';
+            document.getElementById('btnTabLogin').classList.remove('active');
+            document.getElementById('btnTabSignup').classList.add('active');
+        }
+    }
+
+    async function submitSignup() {
+        const u = document.getElementById('regUser').value;
+        const p = document.getElementById('regPass').value;
+        const r = document.getElementById('regRole').value;
+
+        if(!u || !p) return alert("Please fill in all fields.");
+
+        const res = await fetch("http://127.0.0.1:8000/api/auth/signup", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username: u, password: p, role: r })
+        });
+
+        const data = await res.json();
+        if(res.ok) {
+            alert("✅ " + data.message);
+            switchTab('login');
+            document.getElementById('loginUser').value = u;
+        } else {
+            alert("❌ " + data.detail);
+        }
+    }
+
+    async function submitLogin() {
+        const u = document.getElementById('loginUser').value;
+        const p = document.getElementById('loginPass').value;
+
+        const res = await fetch("http://127.0.0.1:8000/api/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username: u, password: p })
+        });
+
+        const data = await res.json();
+        if(res.ok) {
+            document.getElementById('loginModal').style.display = 'none';
+            document.getElementById('dashboard').style.display = 'block';
+            document.getElementById('sessionUser').innerText = data.username;
+            document.getElementById('roleBadge').innerText = data.role.toUpperCase();
+        } else {
+            alert("❌ " + data.detail);
+        }
+    }
+
+    function logout() {
+        document.getElementById('loginModal').style.display = 'flex';
+        document.getElementById('dashboard').style.display = 'none';
+    }
+
+    function recalc() {
+        const g = parseFloat(document.getElementById('grossSales').value) || 0;
+        const c = parseFloat(document.getElementById('creditSales').value) || 0;
+        document.getElementById('netRevenue').innerText = '$' + (g - c).toLocaleString('en-US', {minimumFractionDigits: 2});
+    }
+</script>
+
+</body>
+</html>
